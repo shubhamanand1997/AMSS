@@ -5,10 +5,20 @@
 
 namespace hyrise {
 
+enum class DecisionOutcome {
+    Proceed,
+    NoRuntimeFallback,
+    BlockedJitter,
+    BlockedOlapActive,
+    BlockedSettledSkip,
+    NotTriggeredSealedTable,
+    NotTriggeredNormalPath
+};
+
 class DecisionEngine {
- public:
-  bool decide(ActiveChunkSnapshot& snapshot) const;
-  
+public:
+    bool decide(ActiveChunkSnapshot& snapshot) const;
+    DecisionOutcome decide_with_reason(ActiveChunkSnapshot& snapshot) const;  
 
  private:
 

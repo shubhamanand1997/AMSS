@@ -10,11 +10,10 @@ bool AMSS2Scheduler::should_seal(
     const ActiveChunkSnapshot& snapshot) const {
 
 
-  static uint64_t scheduler_calls = 0;
-  ++scheduler_calls;
-
+static std::atomic<uint64_t> scheduler_calls{0};
+   ++scheduler_calls;
   std::cout
-      << "[AMSS2 COMPRESS CHECK] call=" << scheduler_calls
+      << "[AMSS2 COMPRESS CHECK] call=" << scheduler_calls.load()
       << " chunks=" << snapshot.chunk_count
       << " rows=" << snapshot.row_count
       << "\n";
@@ -47,9 +46,13 @@ bool AMSS2Scheduler::should_seal(
       std::chrono::high_resolution_clock::now();
 
 
-  const auto decision =
-      _decision_engine.decide(working_snapshot);
+const auto reason =
+    _decision_engine.decide_with_reason(working_snapshot);
 
+_last_decision_reason.store(reason);
+
+const bool decision =
+    (reason == DecisionOutcome::Proceed);
 
   auto end =
       std::chrono::high_resolution_clock::now();

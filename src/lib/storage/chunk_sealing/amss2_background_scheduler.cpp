@@ -70,6 +70,7 @@ constexpr int64_t COOLDOWN_MS = 5000;
 
 namespace amss2_stats {
 
+
 std::atomic<uint64_t> total_checks{0};
 std::atomic<uint64_t> total_decisions{0};
 std::atomic<uint64_t> compression_events{0};
@@ -81,6 +82,14 @@ std::atomic<uint64_t> segments_encoded{0};
 std::atomic<uint64_t> total_compress_ms{0};
 std::atomic<uint64_t> total_decision_us{0};
 std::atomic<uint64_t> skip_all_encoded_in_batch{0};
+
+std::atomic<uint64_t> proceed_decisions{0};
+std::atomic<uint64_t> no_runtime_fallback{0};
+std::atomic<uint64_t> gate_jitter_blocks{0};
+std::atomic<uint64_t> gate_olap_active_blocks{0};
+std::atomic<uint64_t> gate_settled_skip_blocks{0};
+std::atomic<uint64_t> not_triggered_sealed_table{0};
+std::atomic<uint64_t> not_triggered_normal_path{0};
 
 void reset() {
 
@@ -95,6 +104,14 @@ void reset() {
     total_compress_ms = 0;
     total_decision_us = 0;
     skip_all_encoded_in_batch = 0;
+
+    proceed_decisions = 0;
+    no_runtime_fallback = 0;
+    gate_jitter_blocks = 0;
+    gate_olap_active_blocks = 0;
+    gate_settled_skip_blocks = 0;
+    not_triggered_sealed_table = 0;
+    not_triggered_normal_path = 0;
 }
 
 
@@ -106,9 +123,13 @@ void print() {
               << total_checks.load()
               << "\n";
 
-    std::cout << "scheduler_decisions="
-              << total_decisions.load()
-              << "\n";
+    std::cout << "proceed_decisions=" << amss2_stats::proceed_decisions.load() << "\n"
+          << "no_runtime_fallback=" << amss2_stats::no_runtime_fallback.load() << "\n"
+          << "gate_jitter_blocks=" << amss2_stats::gate_jitter_blocks.load() << "\n"
+          << "gate_olap_active_blocks=" << amss2_stats::gate_olap_active_blocks.load() << "\n"
+          << "gate_settled_skip_blocks=" << amss2_stats::gate_settled_skip_blocks.load() << "\n"
+          << "not_triggered_sealed_table=" << amss2_stats::not_triggered_sealed_table.load() << "\n"
+          << "not_triggered_normal_path=" << amss2_stats::not_triggered_normal_path.load() << "\n";
 
     std::cout << "compression_events="
               << compression_events.load()
@@ -419,9 +440,35 @@ if (chunk->is_mutable()) {
     amss2_stats::total_decision_us
         .fetch_add(static_cast<uint64_t>(decision_us));
 
-    if (should_compress)
-        ++amss2_stats::total_decisions;
+switch (scheduler.last_decision_reason()) {
+  case DecisionOutcome::Proceed:
+    ++amss2_stats::proceed_decisions;
+    break;
 
+  case DecisionOutcome::NoRuntimeFallback:
+    ++amss2_stats::no_runtime_fallback;
+    break;
+
+  case DecisionOutcome::BlockedJitter:
+    ++amss2_stats::gate_jitter_blocks;
+    break;
+
+  case DecisionOutcome::BlockedOlapActive:
+    ++amss2_stats::gate_olap_active_blocks;
+    break;
+
+  case DecisionOutcome::BlockedSettledSkip:
+    ++amss2_stats::gate_settled_skip_blocks;
+    break;
+
+  case DecisionOutcome::NotTriggeredSealedTable:
+    ++amss2_stats::not_triggered_sealed_table;
+    break;
+
+  case DecisionOutcome::NotTriggeredNormalPath:
+    ++amss2_stats::not_triggered_normal_path;
+    break;
+}
     /*if (!should_compress) return;
 
     // ── Per-table cooldown check ──

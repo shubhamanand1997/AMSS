@@ -6,21 +6,18 @@
 #include <cmath>
 #include <iostream>
 
+#include "storage/chunk_sealing/amss2_background_scheduler.hpp"
 #include "storage/chunk_sealing/amss2_debug.hpp"
+#include "storage/chunk_sealing/amss2_olap_tracker.hpp"
 #include "storage/chunk_sealing/amss2_parameters.hpp"
 #include "storage/chunk_sealing/table_runtime_state.hpp"
-#include "storage/chunk_sealing/amss2_olap_tracker.hpp"
-#include "storage/chunk_sealing/amss2_background_scheduler.hpp"
 
 namespace hyrise {
-
-static uint64_t total_decisions = 0;
 
 bool DecisionEngine::_cooldown_expired(
     const ActiveChunkSnapshot& snapshot) const {
 
-  constexpr auto cooldown =
-      std::chrono::milliseconds(0);
+  constexpr auto cooldown = std::chrono::milliseconds(0);
 
   return std::chrono::steady_clock::now() -
              snapshot.runtime->last_seal_time >
@@ -54,30 +51,28 @@ void DecisionEngine::_update_statistics(
       TableRuntimeState::learning_rate *
           snapshot.latency_jitter;
 
-  state.last_seal_time =
-      std::chrono::steady_clock::now();
-
-  state.chunk_creation_time =
-      std::chrono::steady_clock::now();
+  state.last_seal_time = std::chrono::steady_clock::now();
+  state.chunk_creation_time = std::chrono::steady_clock::now();
 }
 
-bool DecisionEngine::decide(
+DecisionOutcome DecisionEngine::decide_with_reason(
     ActiveChunkSnapshot& snapshot) const {
-
-  ++total_decisions;
 
   static uint64_t decisions = 0;
   ++decisions;
 
   if (g_amss2_verbose) {
-    std::cout
-        << "[Decision] #"
-        << decisions
-        << std::endl;
+    std::cout << "[Decision] #" << decisions << std::endl;
   }
 
+  // ------------------------------------------------------------
+  // FALLBACK: no runtime state
+  // ------------------------------------------------------------
+
   if (!snapshot.runtime) {
-    return snapshot.fill_ratio >= 0.75;
+    return snapshot.fill_ratio >= 0.75
+        ? DecisionOutcome::Proceed
+        : DecisionOutcome::NoRuntimeFallback;
   }
 
   auto& state = *snapshot.runtime;
@@ -97,49 +92,72 @@ bool DecisionEngine::decide(
           << "(OLTP protection)\n";
     }
 
-    return false;
+    return DecisionOutcome::BlockedJitter;
   }
-if (AMSS2OlapTracker::instance().active_olap_queries.load() > 0) {
-    if (g_amss2_verbose) std::cout << "[AMSS2 GATE] active OLAP query, skipping\n";
-    return false;
-}
+
+  // ------------------------------------------------------------
+  // GATE: active OLAP query
+  // ------------------------------------------------------------
+
+  if (AMSS2OlapTracker::instance().active_olap_queries.load() > 0) {
+
+    if (g_amss2_verbose) {
+      std::cout
+          << "[AMSS2 GATE] active OLAP query, skipping\n";
+    }
+
+    return DecisionOutcome::BlockedOlapActive;
+  }
+
   // ------------------------------------------------------------
   // SPECIAL CASE: fully sealed table
-  //
-  // There are no mutable chunks, therefore fill/staleness
-  // derived from the mutable chunk are not meaningful.
-  //
-  // For now we use compression backlog + cooldown.
   // ------------------------------------------------------------
 
   if (snapshot.mutable_chunks == 0) {
 
     if (state.settled &&
         snapshot.immutable_chunks == state.last_immutable_count) {
-  if (g_amss2_verbose) {
+
+      if (g_amss2_verbose) {
         std::cout
             << "[AMSS2 SETTLED SKIP]"
             << " immutable=" << snapshot.immutable_chunks
             << " last=" << state.last_immutable_count
             << "\n";
+      }
+
+      return DecisionOutcome::BlockedSettledSkip;
     }
-        return false;
-    }
-size_t unencoded_immutable = 0;
-for (auto chunk_id = ChunkID{0}; chunk_id < snapshot.chunk_count; ++chunk_id) {
-    const auto chunk = snapshot.table->get_chunk(chunk_id);
-    if (chunk && !chunk->is_mutable() && !is_chunk_already_encoded(snapshot.table, chunk_id)) {
+
+    size_t unencoded_immutable = 0;
+
+    for (auto chunk_id = ChunkID{0};
+         chunk_id < snapshot.chunk_count;
+         ++chunk_id) {
+
+      const auto chunk = snapshot.table->get_chunk(chunk_id);
+
+      if (chunk &&
+          !chunk->is_mutable() &&
+          !is_chunk_already_encoded(snapshot.table, chunk_id)) {
+
         ++unencoded_immutable;
+      }
     }
-}
-if (unencoded_immutable == 0) {
-    state.settled = true;
-    state.last_immutable_count = snapshot.immutable_chunks;
-    return false;
-}
-const bool compression_backlog =
-    static_cast<double>(unencoded_immutable) /
-    static_cast<double>(snapshot.chunk_count) > 0.5;
+
+    if (unencoded_immutable == 0) {
+
+      state.settled = true;
+      state.last_immutable_count = snapshot.immutable_chunks;
+
+      return DecisionOutcome::BlockedSettledSkip;
+    }
+
+    const bool compression_backlog =
+        static_cast<double>(unencoded_immutable) /
+            static_cast<double>(snapshot.chunk_count) >
+        0.5;
+
     const auto cooldown_ok =
         _cooldown_expired(snapshot);
 
@@ -161,11 +179,13 @@ const bool compression_backlog =
       }
     }
 
-    return final_decision;
+    return final_decision
+        ? DecisionOutcome::Proceed
+        : DecisionOutcome::NotTriggeredSealedTable;
   }
 
   // ------------------------------------------------------------
-  // NORMAL PATH: table still has mutable chunks
+  // NORMAL PATH
   // ------------------------------------------------------------
 
   const bool will_breach =
@@ -179,7 +199,8 @@ const bool compression_backlog =
   const bool compression_backlog =
       snapshot.chunk_count > 0 &&
       (static_cast<double>(snapshot.immutable_chunks) /
-       static_cast<double>(snapshot.chunk_count)) > 0.5;
+       static_cast<double>(snapshot.chunk_count)) >
+          0.5;
 
   int votes = 0;
 
@@ -299,7 +320,7 @@ const bool compression_backlog =
           << "[DECISION RETURN TRUE]\n";
     }
 
-    return true;
+    return DecisionOutcome::Proceed;
   }
 
   if (g_amss2_verbose) {
@@ -307,7 +328,18 @@ const bool compression_backlog =
         << "[DECISION RETURN FALSE]\n";
   }
 
-  return false;
+  return DecisionOutcome::NotTriggeredNormalPath;
+}
+
+// ------------------------------------------------------------
+// Compatibility wrapper
+// ------------------------------------------------------------
+
+bool DecisionEngine::decide(
+    ActiveChunkSnapshot& snapshot) const {
+
+  return decide_with_reason(snapshot) ==
+         DecisionOutcome::Proceed;
 }
 
 }  // namespace hyrise

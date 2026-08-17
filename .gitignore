@@ -56,3 +56,9 @@ sftp*
 # Clangd files
 compile_commands.json
 .cache/
+benchmark_results/
+results/
+build/
+benchmark_results/
+results/
+build/

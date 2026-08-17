@@ -87,6 +87,8 @@ int main(int argc, char* argv[]) {
 
   config = CLIConfigParser::parse_cli_options(cli_parse_result);
 
+config->encode_tables = false;
+
   use_prepared_statements = cli_parse_result["use_prepared_statements"].as<bool>();
   jcch = (cli_parse_result.count("jcch") != size_t{0});
   if (jcch) {

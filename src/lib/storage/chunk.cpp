@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "storage/chunk_sealing/amss2_debug.hpp"
 #include "abstract_segment.hpp"
 #include "all_type_variant.hpp"
 #include "base_value_segment.hpp"
@@ -333,29 +334,81 @@ void Chunk::set_cleanup_commit_id(const CommitID cleanup_commit_id) {
 }
 
 void Chunk::mark_as_full() {
+ std::cout
+      << "[MARK FULL]"
+      << " chunk_ptr=" << this
+      << " rows=" << size()
+      << std::endl;
+
   Assert(!_reached_target_size.exchange(true), "Chunk should not be marked as full multiple times.");
 }
 
 bool Chunk::try_set_immutable() {
   DebugAssert(_mvcc_data, "Expected to be executed with MVCC enabled.");
-  // Mark the chunk as immutable if (i) it reached the target size and a new chunk was added to the table, (ii) it is
-  // still mutable, and (iii) all pending Insert operators are either committed or rolled back. We do not have to set
-  // the `max_begin_cid` here because committed Insert operators already set it.
-  if (!_reached_target_size || !is_mutable() || _mvcc_data->pending_inserts() != 0) {
+
+  if (!_reached_target_size) {
+    if (g_amss2_verbose) {
+      std::cout << "[TRY IMMUTABLE] fail: not full\n";
+    }
     return false;
   }
 
-  // Mark chunk as immutable. `fetch_and() is only defined for integral types, so we use `compare_exchange_strong()`.
+  if (!is_mutable()) {
+    if (g_amss2_verbose) {
+      std::cout << "[TRY IMMUTABLE] fail: already immutable\n";
+    }
+    return false;
+  }
+
+  if (_mvcc_data->pending_inserts() != 0) {
+    if (g_amss2_verbose) {
+      std::cout
+          << "[TRY IMMUTABLE] fail: pending inserts="
+          << _mvcc_data->pending_inserts()
+          << "\n";
+    }
+    return false;
+  }
+
+  if (g_amss2_verbose) {
+    std::cout << "[TRY IMMUTABLE] success\n";
+  }
+
+  // existing code below this point
+  // Original Hyrise code starts here
   auto success = true;
   const auto set_immutable = _is_mutable.compare_exchange_strong(success, false);
+
   if (set_immutable) {
-    // We are the first ones to mark this chunk as immutable.
     Assert(success, "Value exchanged but value was actually false.");
   } else {
-    // Another thread is about to mark this chunk as immutable.
     Assert(!success, "Value not exchanged but value was actually true.");
   }
+
   return set_immutable;
 }
+bool Chunk::try_set_immutable_for_amss2() {
+  DebugAssert(_mvcc_data, "Expected to be executed with MVCC enabled.");
+
+  // Never seal an empty chunk.
+  if (size() == 0) {
+    return false;
+  }
+
+  // Already immutable.
+  if (!is_mutable()) {
+    return false;
+  }
+
+  // Never seal while an insert is pending.
+  if (_mvcc_data->pending_inserts() != 0) {
+    return false;
+  }
+
+  // Atomically transition mutable -> immutable.
+  auto expected = true;
+  return _is_mutable.compare_exchange_strong(expected, false);
+}
+
 
 }  // namespace hyrise

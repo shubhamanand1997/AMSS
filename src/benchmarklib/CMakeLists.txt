@@ -14,6 +14,8 @@ set(
     tpcc/defines.hpp
     tpcc/tpcc_benchmark_item_runner.cpp
     tpcc/tpcc_benchmark_item_runner.hpp
+    ch/ch_benchmark_item_runner.cpp
+    ch/ch_table_generator.cpp
     tpcc/tpcc_random_generator.hpp
     tpcc/tpcc_table_generator.cpp
     tpcc/tpcc_table_generator.hpp

@@ -27,7 +27,7 @@ class TPCHBenchmarkItemRunner : public AbstractBenchmarkItemRunner {
 
   std::string item_name(const BenchmarkItemID item_id) const override;
   const std::vector<BenchmarkItemID>& items() const override;
-
+ std::string _build_query(const BenchmarkItemID item_id);
  protected:
   bool _on_execute_item(const BenchmarkItemID item_id, BenchmarkSQLExecutor& sql_executor) override;
 
@@ -35,7 +35,6 @@ class TPCHBenchmarkItemRunner : public AbstractBenchmarkItemRunner {
   void _prepare_queries() const;
 
   // Returns an SQL query with random parameters for a given (zero-indexed) benchmark item (i.e., 0 -> TPC-H 1)
-  std::string _build_query(const BenchmarkItemID item_id);
 
   // Same as build_query, but uses the same parameters every time. Good for tests.
   std::string _build_deterministic_query(const BenchmarkItemID item_id) const;

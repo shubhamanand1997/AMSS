@@ -21,10 +21,10 @@
 #include "types.hpp"
 #include "utils/assert.hpp"
 #include "utils/atomic_max.hpp"
-
 namespace {
 
 using namespace hyrise;
+
 
 template <typename T>
 void copy_value_range(const std::shared_ptr<const AbstractSegment>& source_abstract_segment,
@@ -79,20 +79,37 @@ void copy_value_range(const std::shared_ptr<const AbstractSegment>& source_abstr
   }
 }
 
-void deregister_insert(const std::shared_ptr<Table>& table, const ChunkID chunk_id, const std::shared_ptr<Chunk>& chunk,
+void deregister_insert(const std::shared_ptr<Table>& table,
+                       const ChunkID chunk_id,
+                       const std::shared_ptr<Chunk>& chunk,
                        const std::shared_ptr<MvccData>& mvcc_data) {
-  // Deregister the pending Insert and try to mark the chunk as immutable. We might be the last committing/rolling back
-  // Insert operator inserting into a chunk that reached its target size and. In this case, the Insert operator that
-  // added a new chunk to the table allowed the chunk to be marked, i.e., it set the `reached_target_size` flag. Then,
-  // `try_set_immutable()` actually marks the chunk. Otherwise, this is a no-op.
+
+  // Deregister the pending Insert and try to mark the chunk as immutable.
   const auto active_inserts = mvcc_data->deregister_insert();
+/*std::cout
+    << "[DEREGISTER]"
+    << " chunk=" << chunk_id
+    << " rows=" << chunk->size()
+    << " active="
+    << active_inserts
+    << " mutable="
+    << chunk->is_mutable()
+    << "\n";
+*/
+
   if (active_inserts == 0 && chunk->try_set_immutable()) {
-    // We were the first ones to mark the chunk as immutable. Thus, we have to take care the chunk is encoded. We only
-    // spin off a background task, so the current transaction does not have to wait for the encoding to complete.
+
+    std::cout
+        << "[INSERT SEAL] table_chunk="
+        << chunk_id
+        << " rows="
+        << chunk->size()
+        << "\n";
+
+    // Schedule compression after sealing
     std::make_shared<ChunkCompressionTask>(table, chunk_id)->schedule();
   }
 }
-
 }  // namespace
 
 namespace hyrise {
@@ -135,13 +152,30 @@ std::shared_ptr<const Table> Insert::_on_execute(std::shared_ptr<TransactionCont
       auto target_chunk = _target_table->get_chunk(target_chunk_id);
       const auto target_size = _target_table->target_chunk_size();
 
+  /*std::cout
+        << "[INSERT CHUNK STATUS]"
+        << " chunk=" << target_chunk_id
+        << " size=" << target_chunk->size()
+        << " target_size=" << target_size
+        << " mutable=" << target_chunk->is_mutable()
+        << "\n";
+*/
+
       // If the last chunk of the target table is either immutable or full, append a new mutable chunk.
-      if (!target_chunk->is_mutable() || target_chunk->size() == target_size) {
+      /*if (!target_chunk->is_mutable() || target_chunk->size() == target_size) {
         _target_table->append_mutable_chunk();
         ++target_chunk_id;
         target_chunk = _target_table->get_chunk(target_chunk_id);
       }
+*/
 
+// If the last chunk of the target table is either immutable or full, append a new mutable chunk.
+if (!target_chunk->is_mutable() || target_chunk->size() == target_size) {
+
+    _target_table->append_mutable_chunk();
+    ++target_chunk_id;
+    target_chunk = _target_table->get_chunk(target_chunk_id);
+}
       // Register that Insert is pending. See `chunk.hpp`. for details.
       const auto& mvcc_data = target_chunk->mvcc_data();
       DebugAssert(mvcc_data, "Insert cannot operate on a table without MVCC data.");
@@ -178,40 +212,56 @@ std::shared_ptr<const Table> Insert::_on_execute(std::shared_ptr<TransactionCont
       const auto old_size = target_chunk->size();
       const auto new_size = old_size + num_rows_for_target_chunk;
       const auto column_count = target_chunk->column_count();
-      for (auto reverse_column_id = ColumnID{0}; reverse_column_id < column_count; ++reverse_column_id) {
-        const auto column_id = static_cast<ColumnID>(column_count - reverse_column_id - 1);
 
-        resolve_data_type(_target_table->column_data_type(column_id), [&](const auto data_type_t) {
-          using ColumnDataType = typename decltype(data_type_t)::type;
 
-          const auto value_segment =
-              std::dynamic_pointer_cast<ValueSegment<ColumnDataType>>(target_chunk->get_segment(column_id));
-          Assert(value_segment, "Cannot insert into non-ValueSegments.");
+for (auto reverse_column_id = ColumnID{0}; 
+     reverse_column_id < column_count; 
+     ++reverse_column_id) {
 
-          // Cannot guarantee resize without reallocation when growing. We thus check that the ValueSegment has been
-          // allocated with the target table's target chunk size reserved.
-          Assert(value_segment->values().capacity() >= new_size, "ValueSegment insufficiently pre-allocated.");
-          value_segment->resize(new_size);
-        });
+    const auto column_id =
+        static_cast<ColumnID>(column_count - reverse_column_id - 1);
 
-        // Make sure the first column's resize actually happens last and does not get reordered.
-        std::atomic_thread_fence(std::memory_order_seq_cst);
-      }
+    resolve_data_type(_target_table->column_data_type(column_id), [&](const auto data_type_t) {
+        using ColumnDataType = typename decltype(data_type_t)::type;
 
-      if (new_size == target_size) {
-        // Allow the chunk to be marked as immutable as it has reached its target size and no incoming Insert operators
-        // will try to write to it. Pending Insert operators (including us) will call `try_set_immutable()` to make the
-        // chunk immutable once they commit/roll back.
-        target_chunk->mark_as_full();
-      }
+        const auto value_segment =
+            std::dynamic_pointer_cast<ValueSegment<ColumnDataType>>(
+                target_chunk->get_segment(column_id));
 
-      remaining_rows -= num_rows_for_target_chunk;
+        Assert(value_segment, "Cannot insert into non-ValueSegments.");
+
+        Assert(value_segment->values().capacity() >= new_size,
+               "ValueSegment insufficiently pre-allocated.");
+
+        value_segment->resize(new_size);
+    });
+
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+}
+
+if (new_size == _target_table->target_chunk_size()) {
+
+    target_chunk->mark_as_full();
+
+    std::cout
+        << "[CHUNK FULL AFTER INSERT]"
+        << " chunk=" << target_chunk_id
+        << " rows=" << new_size
+        << "\n";
+}
+// ADD HERE
+
+
+remaining_rows -= num_rows_for_target_chunk;
     }
-  }
 
-  /**
-   * 2. Insert the Data into the memory allocated in the first step without holding a lock on the Table.
-   */
+  }   // release append mutex
+
+
+/**
+ * 2. Insert the Data into the memory allocated in the first step without holding a lock on the Table.
+ */
+
   auto source_row_id = RowID{ChunkID{0}, ChunkOffset{0}};
 
   for (const auto& target_chunk_range : _target_chunk_ranges) {
@@ -221,41 +271,75 @@ std::shared_ptr<const Table> Insert::_on_execute(std::shared_ptr<TransactionCont
     auto target_chunk_range_remaining_rows =
         ChunkOffset{target_chunk_range.end_chunk_offset - target_chunk_range.begin_chunk_offset};
 
-    while (target_chunk_range_remaining_rows > 0) {
-      const auto source_chunk = left_input_table()->get_chunk(source_row_id.chunk_id);
-      const auto source_chunk_remaining_rows = ChunkOffset{source_chunk->size() - source_row_id.chunk_offset};
-      const auto num_rows_current_iteration =
-          std::min<ChunkOffset>(source_chunk_remaining_rows, target_chunk_range_remaining_rows);
+while (target_chunk_range_remaining_rows > 0) {
 
-      // Copy from the source into the target Segments.
-      const auto column_count = target_chunk->column_count();
-      for (auto column_id = ColumnID{0}; column_id < column_count; ++column_id) {
-        const auto& source_segment = source_chunk->get_segment(column_id);
-        const auto& target_segment = target_chunk->get_segment(column_id);
+        const auto source_chunk =
+            left_input_table()->get_chunk(source_row_id.chunk_id);
 
-        resolve_data_type(_target_table->column_data_type(column_id), [&](const auto data_type_t) {
-          using ColumnDataType = typename decltype(data_type_t)::type;
-          copy_value_range<ColumnDataType>(source_segment, source_row_id.chunk_offset, target_segment,
-                                           target_chunk_offset, num_rows_current_iteration);
-        });
+        const auto source_chunk_remaining_rows =
+            ChunkOffset{source_chunk->size() - source_row_id.chunk_offset};
+
+        const auto num_rows_current_iteration =
+            std::min<ChunkOffset>(
+                source_chunk_remaining_rows,
+                target_chunk_range_remaining_rows);
+
+
+        const auto column_count = target_chunk->column_count();
+
+        for (auto column_id = ColumnID{0};
+             column_id < column_count;
+             ++column_id) {
+
+          const auto& source_segment =
+              source_chunk->get_segment(column_id);
+
+          const auto& target_segment =
+              target_chunk->get_segment(column_id);
+
+
+          resolve_data_type(
+              _target_table->column_data_type(column_id),
+              [&](const auto data_type_t) {
+
+            using ColumnDataType =
+                typename decltype(data_type_t)::type;
+
+            copy_value_range<ColumnDataType>(
+                source_segment,
+                source_row_id.chunk_offset,
+                target_segment,
+                target_chunk_offset,
+                num_rows_current_iteration);
+
+          });
+        }
+
+
+        if (num_rows_current_iteration == source_chunk_remaining_rows) {
+
+          ++source_row_id.chunk_id;
+          source_row_id.chunk_offset = 0;
+
+        } else {
+
+          source_row_id.chunk_offset += num_rows_current_iteration;
+
+        }
+
+
+        target_chunk_offset += num_rows_current_iteration;
+
+        target_chunk_range_remaining_rows -=
+            num_rows_current_iteration;
       }
-
-      if (num_rows_current_iteration == source_chunk_remaining_rows) {
-        // Proceed to next source Chunk
-        ++source_row_id.chunk_id;
-        source_row_id.chunk_offset = 0;
-      } else {
-        source_row_id.chunk_offset += num_rows_current_iteration;
-      }
-
-      target_chunk_offset += num_rows_current_iteration;
-      target_chunk_range_remaining_rows -= num_rows_current_iteration;
     }
-  }
+  
+
 
   return nullptr;
-}
 
+}   // <--- THIS BRACE IS IMPORTANT
 void Insert::_on_commit_records(const CommitID cid) {
   for (const auto& target_chunk_range : _target_chunk_ranges) {
     const auto target_chunk = _target_table->get_chunk(target_chunk_range.chunk_id);

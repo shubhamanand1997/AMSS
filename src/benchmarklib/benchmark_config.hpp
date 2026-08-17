@@ -41,6 +41,7 @@ class BenchmarkConfig {
   BenchmarkMode benchmark_mode{BenchmarkMode::Ordered};
   ChunkOffset chunk_size{Chunk::DEFAULT_SIZE};
   EncodingConfig encoding_config;
+  bool encode_tables{true};
   bool chunk_indexes{false};
   bool table_indexes{false};
   int64_t max_runs{-1};

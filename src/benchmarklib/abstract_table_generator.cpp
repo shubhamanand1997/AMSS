@@ -221,7 +221,7 @@ void AbstractTableGenerator::generate_and_store() {
   /**
    * Encode the tables
    */
-  {
+  /*{
     std::cout << "- Encoding tables (if necessary) and generating pruning statistics\n" << std::flush;
 
     auto jobs = std::vector<std::shared_ptr<AbstractTask>>{};
@@ -249,6 +249,48 @@ void AbstractTableGenerator::generate_and_store() {
               << std::flush;
   }
 
+*/
+/**
+ * Encode the tables
+ *
+ * For AMSS2 experiments, encode_tables can be disabled so that
+ * immutable chunks remain unencoded and AMSS2 can compress them
+ * during execution.
+ */
+if (_benchmark_config->encode_tables) {
+  std::cout << "- Encoding tables (if necessary) and generating pruning statistics\n" << std::flush;
+
+  auto jobs = std::vector<std::shared_ptr<AbstractTask>>{};
+  jobs.reserve(table_info_by_name.size());
+
+  for (auto& table_info_by_name_pair : table_info_by_name) {
+    const auto& table_name = table_info_by_name_pair.first;
+    auto& table_info = table_info_by_name_pair.second;
+
+    const auto encode_table = [&]() {
+      auto per_table_timer = Timer{};
+      table_info.re_encoded =
+          BenchmarkTableEncoder::encode(table_name, table_info.table, _benchmark_config->encoding_config);
+
+      std::cout << std::format("-  Processing '{}' - {} ({})\n", table_name,
+                               table_info.re_encoded ? "encoding applied" : "no encoding necessary",
+                               per_table_timer.lap_formatted())
+                << std::flush;
+    };
+
+    jobs.emplace_back(std::make_shared<JobTask>(encode_table));
+  }
+
+  Hyrise::get().scheduler()->schedule_and_wait_for_tasks(jobs);
+
+  metrics.encoding_duration = timer.lap();
+
+  std::cout << "- Encoding tables and generating pruning statistic done ("
+            << format_duration(metrics.encoding_duration) << ")\n"
+            << std::flush;
+} else {
+  std::cout << "- Initial table encoding disabled (AMSS2 mode)\n" << std::flush;
+}
   /**
    * Write the Tables into binary files if required
    */

@@ -197,7 +197,26 @@ void Table::append(const std::vector<AllTypeVariant>& values) {
   if (!last_chunk || last_chunk->size() >= _target_chunk_size || !last_chunk->is_mutable()) {
     // One chunk reached its capacity and was not marked as immutable before.
     if (last_chunk && last_chunk->is_mutable()) {
+std::cout
+        << "[TABLE APPEND] sealing chunk "
+        << chunk_count() - 1
+        << " rows="
+        << last_chunk->size()
+        << "\n";
+
       last_chunk->set_immutable();
+if (last_chunk && last_chunk->is_mutable()) {
+
+  last_chunk->set_immutable();
+
+
+  std::cout
+      << "[AMSS2 HOOK]"
+      << " chunk became immutable"
+      << " chunk_id="
+      << chunk_count() - 1
+      << "\n";
+}
     }
 
     append_mutable_chunk();

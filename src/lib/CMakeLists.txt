@@ -478,6 +478,28 @@ set(
     storage/chunk.hpp
     storage/chunk_encoder.cpp
     storage/chunk_encoder.hpp
+    storage/chunk_sealing/amss2_background_scheduler.cpp
+    storage/chunk_sealing/amss2_debug.cpp    
+    storage/chunk_sealing/amss2_parameters.cpp
+    storage/chunk_sealing/chunk_sealing_policy.cpp
+    storage/chunk_sealing/chunk_sealing_policy_manager.cpp
+    storage/chunk_sealing/decision_engine.cpp
+    storage/chunk_sealing/scheduler_factory.cpp
+    storage/chunk_sealing/table_runtime_registry.cpp
+
+    storage/chunk_sealing/schedulers/amss2_scheduler.cpp
+    storage/chunk_sealing/schedulers/delta_threshold_scheduler.cpp
+    storage/chunk_sealing/schedulers/no_merge_scheduler.cpp    
+    storage/chunk_sealing/schedulers/latency_deferral_scheduler.cpp
+    storage/chunk_sealing/schedulers/reactive_consensus_scheduler.cpp
+    storage/chunk_sealing/schedulers/workload_aware_scheduler.cpp
+
+    storage/chunk_sealing/trackers/delta_trend_predictor.cpp
+    storage/chunk_sealing/trackers/fill_tracker.cpp
+    storage/chunk_sealing/trackers/jitter_tracker.cpp
+    storage/chunk_sealing/trackers/staleness_tracker.cpp
+    storage/chunk_sealing/trackers/threshold_adapter.cpp
+    storage/chunk_sealing/trackers/workload_tracker.cpp
     storage/constraints/abstract_table_constraint.cpp
     storage/constraints/abstract_table_constraint.hpp
     storage/constraints/constraint_utils.cpp

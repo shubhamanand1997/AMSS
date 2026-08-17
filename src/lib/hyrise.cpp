@@ -14,15 +14,12 @@
 #include "utils/meta_table_manager.hpp"
 #include "utils/plugin_manager.hpp"
 #include "utils/settings_manager.hpp"
-
+#include "storage/chunk_sealing/amss2_background_scheduler.hpp"
+#include "storage/chunk_sealing/amss2_debug.hpp"  
 namespace hyrise {
 
 Hyrise::Hyrise() {
-  // The default_memory_resource must be initialized before Hyrise's members so that it is destructed after them and
-  // remains accessible during their deconstruction. For example, when the StorageManager is destructed, it causes its
-  // stored tables to be deconstructed, too. As these might call deallocate on the default_memory_resource, it is
-  // important that the resource has not been destructed before. As objects are destructed in the reverse order of their
-  // construction, explicitly initializing the resource first means that it is destructed last.
+
   std::pmr::set_default_resource(&DefaultResource::get());
 
   storage_manager = StorageManager{};
@@ -33,6 +30,10 @@ Hyrise::Hyrise() {
   log_manager = LogManager{};
   topology = Topology{};
   _scheduler = std::make_shared<ImmediateExecutionScheduler>();
+
+if (g_scheduler_mode == SchedulerMode::AMSS2) {
+    AMSS2BackgroundScheduler::instance().start();
+}
 }
 
 Hyrise& Hyrise::operator=(Hyrise&& other) noexcept {

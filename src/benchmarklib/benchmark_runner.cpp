@@ -157,14 +157,18 @@ void BenchmarkRunner::run() {
     }
   }};
 
-  if (_config.system_metrics) {
-    // Create a table for the segment access counter log.
-    SQLPipelineBuilder{
-        "CREATE TABLE benchmark_segments_log AS SELECT 0 AS snapshot_id, 'init' AS moment, * FROM meta_segments"}
-        .create_pipeline()
-        .get_result_table();
+if (_config.system_metrics) {
+
+  if (Hyrise::get().storage_manager.has_table("benchmark_segments_log")) {
+    Hyrise::get().storage_manager.drop_table("benchmark_segments_log");
   }
 
+  SQLPipelineBuilder{
+      "CREATE TABLE benchmark_segments_log AS "
+      "SELECT 0 AS snapshot_id, 'init' AS moment, * FROM meta_segments"}
+      .create_pipeline()
+      .get_result_table();
+}
   // Retrieve the items to be executed and prepare the result vector.
   const auto& items = _benchmark_item_runner->items();
   if (!items.empty()) {
@@ -215,16 +219,47 @@ void BenchmarkRunner::run() {
   }
 
   // For the Ordered mode, results have already been printed to the console.
-  if (_config.benchmark_mode == BenchmarkMode::Shuffled && !_config.verify && !_config.enable_visualization) {
-    for (const auto& item_id : items) {
-      std::cout << "- Results for " << _benchmark_item_runner->item_name(item_id) << '\n';
-      std::cout << "  -> Executed " << _results[item_id].successful_runs.size() << " times\n";
-      if (!_results[item_id].unsuccessful_runs.empty()) {
-        std::cout << "  -> " << _results[item_id].unsuccessful_runs.size() << " additional runs failed\n";
-      }
+if (_config.benchmark_mode == BenchmarkMode::Shuffled && !_config.verify && !_config.enable_visualization) {
+  for (const auto& item_id : items) {
+    const auto& result = _results[item_id];
+
+    std::cout << "- Results for " << _benchmark_item_runner->item_name(item_id) << '\n';
+
+    const auto executions = result.successful_runs.size();
+
+    // Calculate average latency from individual executions.
+    auto accumulator =
+        boost::accumulators::accumulator_set<double,
+                                            boost::accumulators::stats<boost::accumulators::tag::mean>>{};
+
+    for (const auto& entry : result.successful_runs) {
+      accumulator(std::chrono::duration<double, std::milli>{entry.duration}.count());
+    }
+
+    const auto mean_latency_ms =
+        executions > 0 ? boost::accumulators::mean(accumulator) : 0.0;
+
+    // In Shuffled mode, throughput is based on the total benchmark duration.
+    const auto total_duration_seconds =
+        std::chrono::duration<double>{_state.max_duration}.count();
+
+    const auto throughput =
+        total_duration_seconds > 0
+            ? static_cast<double>(executions) / total_duration_seconds
+            : 0.0;
+
+    std::cout << "  -> Executed " << executions
+              << " times in " << total_duration_seconds
+              << " seconds (Latency: " << mean_latency_ms
+              << " ms/iter, Throughput: " << throughput
+              << " iter/s)\n";
+
+    if (!result.unsuccessful_runs.empty()) {
+      std::cout << "  -> " << result.unsuccessful_runs.size()
+                << " additional runs failed\n";
     }
   }
-
+}
   // Fail if verification against SQLite was requested and failed.
   if (_config.verify) {
     auto any_verification_failed = false;

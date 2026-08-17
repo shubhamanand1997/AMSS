@@ -198,7 +198,7 @@ class Chunk : private Noncopyable {
    */
   void mark_as_full();
   bool try_set_immutable();
-
+bool try_set_immutable_for_amss2();
  private:
   std::vector<std::shared_ptr<const AbstractSegment>> _get_segments_for_ids(
       const std::vector<ColumnID>& column_ids) const;

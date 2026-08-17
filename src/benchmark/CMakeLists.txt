@@ -99,6 +99,25 @@ target_link_libraries(
     hyriseBenchmarkLib
 )
 
+# Configure hyriseBenchmarkCH
+add_executable(
+    hyriseBenchmarkCH
+    ch_benchmark.cpp
+)
+
+target_include_directories(
+    hyriseBenchmarkCH
+    PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+
+target_link_libraries(
+    hyriseBenchmarkCH
+
+    hyrise
+    hyriseBenchmarkLib
+)
+
 # Configure hyriseBenchmarkTPCDS
 add_executable(hyriseBenchmarkTPCDS tpcds_benchmark.cpp)
 

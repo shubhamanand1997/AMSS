@@ -90,6 +90,23 @@ std::atomic<uint64_t> gate_olap_active_blocks{0};
 std::atomic<uint64_t> gate_settled_skip_blocks{0};
 std::atomic<uint64_t> not_triggered_sealed_table{0};
 std::atomic<uint64_t> not_triggered_normal_path{0};
+std::atomic<uint64_t> generic_checks{0};
+std::atomic<uint64_t> generic_proceed{0};
+
+inline std::atomic<double> generic_staleness_min{1e9};
+inline std::atomic<double> generic_staleness_max{-1e9};
+inline std::atomic<double> generic_staleness_last{0.0};
+
+inline std::atomic<double> generic_workload_min{1e9};
+inline std::atomic<double> generic_workload_max{-1e9};
+inline std::atomic<double> generic_workload_last{0.0};
+
+inline std::atomic<double> generic_jitter_min{1e9};
+inline std::atomic<double> generic_jitter_max{-1e9};
+inline std::atomic<double> generic_jitter_last{0.0};
+inline std::atomic<double> generic_fillpct_min{1e9};   // row_count/target_chunk_size
+inline std::atomic<double> generic_fillpct_max{-1e9};
+inline std::atomic<double> generic_fillpct_last{0.0};
 
 void reset() {
 
@@ -110,8 +127,10 @@ void reset() {
     gate_jitter_blocks = 0;
     gate_olap_active_blocks = 0;
     gate_settled_skip_blocks = 0;
-    not_triggered_sealed_table = 0;
     not_triggered_normal_path = 0;
+    generic_checks = 0;
+    generic_proceed = 0;
+
 }
 
 
@@ -123,13 +142,32 @@ void print() {
               << total_checks.load()
               << "\n";
 
-    std::cout << "proceed_decisions=" << amss2_stats::proceed_decisions.load() << "\n"
+std::cout << "proceed_decisions=" << amss2_stats::proceed_decisions.load() << "\n"
           << "no_runtime_fallback=" << amss2_stats::no_runtime_fallback.load() << "\n"
           << "gate_jitter_blocks=" << amss2_stats::gate_jitter_blocks.load() << "\n"
           << "gate_olap_active_blocks=" << amss2_stats::gate_olap_active_blocks.load() << "\n"
           << "gate_settled_skip_blocks=" << amss2_stats::gate_settled_skip_blocks.load() << "\n"
           << "not_triggered_sealed_table=" << amss2_stats::not_triggered_sealed_table.load() << "\n"
-          << "not_triggered_normal_path=" << amss2_stats::not_triggered_normal_path.load() << "\n";
+          << "not_triggered_normal_path=" << amss2_stats::not_triggered_normal_path.load() << "\n"
+          << "generic_checks=" << amss2_stats::generic_checks.load() << "\n"
+          << "generic_proceed=" << amss2_stats::generic_proceed.load() << "\n";
+
+// ── Diagnostic: real observed values for generic-path trackers ──
+std::cout << "generic_staleness_min=" << amss2_stats::generic_staleness_min.load() << "\n"
+          << "generic_staleness_max=" << amss2_stats::generic_staleness_max.load() << "\n"
+          << "generic_staleness_last=" << amss2_stats::generic_staleness_last.load() << "\n"
+          << "generic_workload_min=" << amss2_stats::generic_workload_min.load() << "\n"
+          << "generic_workload_max=" << amss2_stats::generic_workload_max.load() << "\n"
+          << "generic_workload_last=" << amss2_stats::generic_workload_last.load() << "\n"
+          << "generic_jitter_min=" << amss2_stats::generic_jitter_min.load() << "\n"
+          << "generic_jitter_max=" << amss2_stats::generic_jitter_max.load() << "\n"
+          << "generic_jitter_last=" << amss2_stats::generic_jitter_last.load() << "\n"
+          << "generic_fillpct_min=" << amss2_stats::generic_fillpct_min.load() << "\n"
+          << "generic_fillpct_max=" << amss2_stats::generic_fillpct_max.load() << "\n"
+          << "generic_fillpct_last=" << amss2_stats::generic_fillpct_last.load() << "\n"
+          << "generic_jitter_last=" << amss2_stats::generic_jitter_last.load()
+          << std::endl;   // explicit flush — must survive a kill, unlike the per-call prints
+
 
     std::cout << "compression_events="
               << compression_events.load()
@@ -265,9 +303,7 @@ void AMSS2BackgroundScheduler::stop() {
 // ═══════════════════════════════════════════════════
 
 void AMSS2BackgroundScheduler::_run() {
-
-    AMSS2Scheduler scheduler;
-
+    auto scheduler = SchedulerFactory::create(g_scheduler_mode);
     // Track wakeup time independently from compression time
     // This ensures jitter measures pure sleep variance
     // not sleep + compression overhead
@@ -303,12 +339,10 @@ void AMSS2BackgroundScheduler::_run() {
         }
 
         // ── 3. Evaluate each table ──
-        for (const auto& table_name : table_names) {
-            if (!_running) break;
-
-            _evaluate_table(table_name, scheduler);
-        }
-
+       for (const auto& table_name : table_names) {
+           if (!_running) break;
+             _evaluate_table(table_name, *scheduler);
+    }
         // ── 4. Sleep fixed interval ──
         // Sleep is separate from interval measurement above
         // so measurement is not contaminated by compression time
@@ -323,8 +357,7 @@ void AMSS2BackgroundScheduler::_run() {
 
 void AMSS2BackgroundScheduler::_evaluate_table(
         const std::string& table_name,
-        AMSS2Scheduler& scheduler) {
-
+        Scheduler& scheduler) {
 /*std::cout
         << "[AMSS2 EVALUATE]"
         << " table=" << table_name
@@ -420,6 +453,51 @@ if (chunk->is_mutable()) {
         &TableRuntimeRegistry::instance()
             .runtime(table.get());
 
+if (!dynamic_cast<AMSS2Scheduler*>(&scheduler)) {
+    _generic_staleness_tracker.update(snapshot);
+    _generic_fill_tracker.update(snapshot);
+    _generic_jitter_tracker.update(snapshot);
+    _generic_workload_tracker.update(snapshot);
+    _generic_threshold_adapter.update(snapshot);
+}
+ auto update_minmax = [](std::atomic<double>& min_v,
+                             std::atomic<double>& max_v,
+                             std::atomic<double>& last_v,
+                             double value) {
+        last_v.store(value, std::memory_order_relaxed);
+        double cur_min = min_v.load(std::memory_order_relaxed);
+        while (value < cur_min &&
+               !min_v.compare_exchange_weak(cur_min, value)) {}
+        double cur_max = max_v.load(std::memory_order_relaxed);
+        while (value > cur_max &&
+               !max_v.compare_exchange_weak(cur_max, value)) {}
+    };
+
+    update_minmax(amss2_stats::generic_staleness_min,
+                  amss2_stats::generic_staleness_max,
+                  amss2_stats::generic_staleness_last,
+                  snapshot.staleness);
+
+    update_minmax(amss2_stats::generic_workload_min,
+                  amss2_stats::generic_workload_max,
+                  amss2_stats::generic_workload_last,
+                  snapshot.workload_score);
+
+    update_minmax(amss2_stats::generic_jitter_min,
+                  amss2_stats::generic_jitter_max,
+                  amss2_stats::generic_jitter_last,
+                  snapshot.latency_jitter);
+
+const double fillpct =
+    snapshot.target_chunk_size > 0
+        ? static_cast<double>(snapshot.row_count) /
+          static_cast<double>(snapshot.target_chunk_size)
+        : 0.0;
+
+update_minmax(amss2_stats::generic_fillpct_min,
+              amss2_stats::generic_fillpct_max,
+              amss2_stats::generic_fillpct_last,
+              fillpct);
     // ── Ask AMSS2 decision engine ──
     ++amss2_stats::total_checks;
 
@@ -440,35 +518,37 @@ if (chunk->is_mutable()) {
     amss2_stats::total_decision_us
         .fetch_add(static_cast<uint64_t>(decision_us));
 
-switch (scheduler.last_decision_reason()) {
-  case DecisionOutcome::Proceed:
-    ++amss2_stats::proceed_decisions;
-    break;
-
-  case DecisionOutcome::NoRuntimeFallback:
-    ++amss2_stats::no_runtime_fallback;
-    break;
-
-  case DecisionOutcome::BlockedJitter:
-    ++amss2_stats::gate_jitter_blocks;
-    break;
-
-  case DecisionOutcome::BlockedOlapActive:
-    ++amss2_stats::gate_olap_active_blocks;
-    break;
-
-  case DecisionOutcome::BlockedSettledSkip:
-    ++amss2_stats::gate_settled_skip_blocks;
-    break;
-
-  case DecisionOutcome::NotTriggeredSealedTable:
-    ++amss2_stats::not_triggered_sealed_table;
-    break;
-
-  case DecisionOutcome::NotTriggeredNormalPath:
-    ++amss2_stats::not_triggered_normal_path;
-    break;
+if (auto* amss2_sched = dynamic_cast<AMSS2Scheduler*>(&scheduler)) {
+    switch (amss2_sched->last_decision_outcome()) {
+      case DecisionOutcome::Proceed:
+        ++amss2_stats::proceed_decisions;
+        break;
+      case DecisionOutcome::NoRuntimeFallback:
+        ++amss2_stats::no_runtime_fallback;
+        break;
+      case DecisionOutcome::BlockedJitter:
+        ++amss2_stats::gate_jitter_blocks;
+        break;
+      case DecisionOutcome::BlockedOlapActive:
+        ++amss2_stats::gate_olap_active_blocks;
+        break;
+      case DecisionOutcome::BlockedSettledSkip:
+        ++amss2_stats::gate_settled_skip_blocks;
+        break;
+      case DecisionOutcome::NotTriggeredSealedTable:
+        ++amss2_stats::not_triggered_sealed_table;
+        break;
+      case DecisionOutcome::NotTriggeredNormalPath:
+        ++amss2_stats::not_triggered_normal_path;
+        break;
+    }
+} else {
+    ++amss2_stats::generic_checks;
+    if (should_compress) {
+        ++amss2_stats::generic_proceed;
+    }
 }
+
     /*if (!should_compress) return;
 
     // ── Per-table cooldown check ──

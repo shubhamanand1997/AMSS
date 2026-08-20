@@ -16,10 +16,9 @@ class AMSS2Scheduler : public Scheduler {
  public:
   bool should_seal(const ActiveChunkSnapshot& snapshot) const override;
 
-  DecisionOutcome last_decision_reason() const {
+DecisionOutcome last_decision_outcome() const {
     return _last_decision_reason.load();
-  }
-
+}
  private:
   FillTracker _fill_tracker;
   StalenessTracker _staleness_tracker;

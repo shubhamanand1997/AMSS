@@ -1,6 +1,6 @@
 #include "storage/chunk_sealing/schedulers/amss2_scheduler.hpp"
 #include "storage/chunk_sealing/table_runtime_state.hpp"
-
+#include "storage/chunk_sealing/amss2_debug.hpp"
 #include <chrono>
 #include <iostream>
 
@@ -12,12 +12,13 @@ bool AMSS2Scheduler::should_seal(
 
 static std::atomic<uint64_t> scheduler_calls{0};
    ++scheduler_calls;
-  std::cout
-      << "[AMSS2 COMPRESS CHECK] call=" << scheduler_calls.load()
-      << " chunks=" << snapshot.chunk_count
-      << " rows=" << snapshot.row_count
-      << "\n";
-
+if (g_amss2_verbose) {
+    std::cout
+        << "[AMSS2 COMPRESS CHECK] call=" << scheduler_calls.load()
+        << " chunks=" << snapshot.chunk_count
+        << " rows=" << snapshot.row_count
+        << "\n";
+}
 
   auto working_snapshot = snapshot;
 
@@ -58,20 +59,19 @@ const bool decision =
       std::chrono::high_resolution_clock::now();
 
 
-  std::cout
-      << "[AMSS2 DECISION TIME] "
-      << std::chrono::duration_cast<std::chrono::microseconds>(
-             end - start)
-             .count()
-      << " us\n";
-
-
-  std::cout
-      << "[AMSS2 COMPRESS DECISION]="
-      << std::boolalpha
-      << decision
-      << "\n";
-
+if (g_amss2_verbose) {
+    std::cout
+        << "[AMSS2 DECISION TIME] "
+        << std::chrono::duration_cast<std::chrono::microseconds>(
+               end - start)
+               .count()
+        << " us\n";
+    std::cout
+        << "[AMSS2 COMPRESS DECISION]="
+        << std::boolalpha
+        << decision
+        << "\n";
+}
 
   return decision;
 }

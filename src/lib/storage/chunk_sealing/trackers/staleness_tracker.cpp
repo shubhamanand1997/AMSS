@@ -1,6 +1,6 @@
 #include "storage/chunk_sealing/trackers/staleness_tracker.hpp"
 #include "storage/chunk_sealing/table_runtime_state.hpp"
-
+#include "storage/chunk_sealing/amss2_debug.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iostream>
@@ -35,9 +35,10 @@ void StalenessTracker::update(
           TableRuntimeState::history_window)
     snapshot.runtime->staleness_history.pop_front();
 
-  std::cout << "[Staleness] mutable=" << snapshot.mutable_chunks
-            << " total="   << snapshot.chunk_count
-            << " staleness=" << snapshot.staleness << "\n";
-
+if (g_amss2_verbose) {
+    std::cout << "[Staleness] mutable=" << snapshot.mutable_chunks
+              << " total="   << snapshot.chunk_count
+              << " staleness=" << snapshot.staleness << "\n";
+}
 }
 }  // namespace hyrise

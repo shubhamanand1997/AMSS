@@ -7,11 +7,18 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include "storage/chunk_sealing/scheduler.hpp"
+#include "storage/chunk_sealing/scheduler_factory.hpp"
+#include "storage/chunk_sealing/trackers/staleness_tracker.hpp"
+#include "storage/chunk_sealing/trackers/fill_tracker.hpp"
+#include "storage/chunk_sealing/trackers/jitter_tracker.hpp"
+#include "storage/chunk_sealing/trackers/workload_tracker.hpp"
+#include "storage/chunk_sealing/trackers/threshold_adapter.hpp"
 
 namespace hyrise {
 
 class Table;
-class AMSS2Scheduler;
+class Scheduler;
 class Chunk;
 bool is_chunk_already_encoded(const Table* table, ChunkID chunk_id);
 
@@ -56,14 +63,17 @@ private:
 
     AMSS2BackgroundScheduler() = default;
 
-
+StalenessTracker  _generic_staleness_tracker;
+FillTracker       _generic_fill_tracker;
+JitterTracker     _generic_jitter_tracker;
+WorkloadTracker   _generic_workload_tracker;
+ThresholdAdapter  _generic_threshold_adapter;
     void _run();
 
 
     void _evaluate_table(
-        const std::string& table_name,
-        AMSS2Scheduler& scheduler);
-
+       const std::string& table_name,
+       Scheduler& scheduler);
 
 
     void _compress_table(

@@ -64,7 +64,6 @@ options.add_options()
 ("amss2_verbose",
  "Enable AMSS2 verbose debugging",
  cxxopts::value<bool>()->default_value("false"))
-
 (
     "warehouses",
     "Number of warehouses",
@@ -107,7 +106,7 @@ config->max_duration =
     std::chrono::seconds{
         args["duration"].as<int>()
     };
-
+config->cache_binary_tables = !args["dont_cache_binary_tables"].as<bool>();
     if(args.count("help")) {
 
       std::cout

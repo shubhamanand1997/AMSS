@@ -1,5 +1,5 @@
 #include "storage/chunk_sealing/trackers/jitter_tracker.hpp"
-
+#include "storage/chunk_sealing/amss2_debug.hpp"
 #include "storage/chunk_sealing/amss2_background_scheduler.hpp"
 
 #include <algorithm>
@@ -88,6 +88,7 @@ void JitterTracker::update(
 
 
 
+if (g_amss2_verbose) {
     std::cout
         << "[Jitter]"
         << " interval_us="
@@ -97,7 +98,7 @@ void JitterTracker::update(
         << " window="
         << _window.size()
         << "\n";
-
+}
 }
 
 

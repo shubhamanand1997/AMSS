@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "storage/chunk_sealing/amss2_debug.hpp"
 #include "storage/chunk_sealing/table_runtime_state.hpp"
 
 namespace hyrise {
@@ -67,13 +68,16 @@ else {
   }
 
 
-  std::cout
-      << "[FillTracker] mutable_pressure="
-      << snapshot.fill_ratio
-      << " mutable="
-      << snapshot.mutable_chunks
-      << " total="
-      << snapshot.chunk_count
-      << "\n";
+if (g_amss2_verbose) {
+    std::cout
+        << "[FillTracker] mutable_pressure="
+        << snapshot.fill_ratio
+        << " mutable="
+        << snapshot.mutable_chunks
+        << " total="
+        << snapshot.chunk_count
+        << "\n";
+}
+
 }
 } // namespace hyrise

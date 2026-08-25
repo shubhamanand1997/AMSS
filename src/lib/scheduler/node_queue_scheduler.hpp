@@ -3,7 +3,6 @@
 #include <atomic>
 #include <memory>
 #include <vector>
-
 #include "abstract_scheduler.hpp"
 
 namespace hyrise {
@@ -99,7 +98,7 @@ class NodeQueueScheduler final : public AbstractScheduler {
   const std::vector<std::shared_ptr<TaskQueue>>& queues() const final;
 
   const std::vector<std::shared_ptr<Worker>>& workers() const;
-
+  int64_t get_total_worker_cpu_ns() const;
   /**
    * @param  preferred_node_id
    * @return preferred_node_id if a non-default preferred node ID is passed. When the node is the default of

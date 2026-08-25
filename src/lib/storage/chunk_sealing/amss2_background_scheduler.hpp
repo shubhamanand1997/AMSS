@@ -21,6 +21,44 @@ class Table;
 class Scheduler;
 class Chunk;
 bool is_chunk_already_encoded(const Table* table, ChunkID chunk_id);
+namespace amss2_stats {
+  void set_final_worker_pool_cpu_ns(int64_t value);
+  void print();
+  extern std::atomic<int64_t> sum_latency_during_compression_ns;
+  extern std::atomic<int64_t> count_during_compression;
+  extern std::atomic<int64_t> sum_latency_idle_ns;
+  extern std::atomic<int64_t> count_idle;
+
+  extern std::atomic<int64_t> sum_latency_during_compression_tpch_ns;
+  extern std::atomic<int64_t> count_during_compression_tpch;
+  extern std::atomic<int64_t> sum_latency_during_compression_tpcc_ns;
+  extern std::atomic<int64_t> count_during_compression_tpcc;
+  extern std::atomic<int64_t> sum_latency_idle_tpch_ns;
+  extern std::atomic<int64_t> count_idle_tpch;
+  extern std::atomic<int64_t> sum_latency_idle_tpcc_ns;
+  extern std::atomic<int64_t> count_idle_tpcc;
+
+  extern std::atomic<int64_t> sum_latency_during_compression_delivery_ns;
+  extern std::atomic<int64_t> count_during_compression_delivery;
+  extern std::atomic<int64_t> sum_latency_idle_delivery_ns;
+  extern std::atomic<int64_t> count_idle_delivery;
+  extern std::atomic<int64_t> sum_latency_during_compression_neworder_ns;
+  extern std::atomic<int64_t> count_during_compression_neworder;
+  extern std::atomic<int64_t> sum_latency_idle_neworder_ns;
+  extern std::atomic<int64_t> count_idle_neworder;
+  extern std::atomic<int64_t> sum_latency_during_compression_orderstatus_ns;
+  extern std::atomic<int64_t> count_during_compression_orderstatus;
+  extern std::atomic<int64_t> sum_latency_idle_orderstatus_ns;
+  extern std::atomic<int64_t> count_idle_orderstatus;
+  extern std::atomic<int64_t> sum_latency_during_compression_payment_ns;
+  extern std::atomic<int64_t> count_during_compression_payment;
+  extern std::atomic<int64_t> sum_latency_idle_payment_ns;
+  extern std::atomic<int64_t> count_idle_payment;
+  extern std::atomic<int64_t> sum_latency_during_compression_stocklevel_ns;
+  extern std::atomic<int64_t> count_during_compression_stocklevel;
+  extern std::atomic<int64_t> sum_latency_idle_stocklevel_ns;
+  extern std::atomic<int64_t> count_idle_stocklevel;
+}
 
 class AMSS2BackgroundScheduler {
 
@@ -49,6 +87,9 @@ public:
     static uint64_t get_chunks_encoded();
 
     static uint64_t get_total_compress_ms();
+
+    static int64_t get_cumulative_compress_cpu_ns();
+    static bool is_compression_in_progress();
 
     static double get_overhead_pct(
         double duration_sec);

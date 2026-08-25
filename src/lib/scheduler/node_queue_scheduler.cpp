@@ -225,7 +225,13 @@ const std::vector<std::shared_ptr<TaskQueue>>& NodeQueueScheduler::queues() cons
 const std::vector<std::shared_ptr<Worker>>& NodeQueueScheduler::workers() const {
   return _workers;
 }
-
+int64_t NodeQueueScheduler::get_total_worker_cpu_ns() const {
+  int64_t total = 0;
+  for (const auto& worker : _workers) {
+    total += worker->get_cumulative_task_cpu_ns();
+  }
+  return total;
+}
 NodeID NodeQueueScheduler::determine_queue_id(const NodeID preferred_node_id) const {
   const auto active_node_count = _active_nodes.size();
 

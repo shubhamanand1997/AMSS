@@ -25,6 +25,7 @@ class Worker : public std::enable_shared_from_this<Worker>, private Noncopyable 
    * nullptr is returned. This can happen when the ImmediateExecutionScheduler is used or when the main thread calls
    * this function (e.g., when testing).
    */
+int64_t get_cumulative_task_cpu_ns() const { return _cumulative_task_cpu_ns.load(); }
   static std::shared_ptr<Worker> get_this_thread_worker();
 
   Worker(const std::shared_ptr<TaskQueue>& queue, WorkerID worker_id, CpuID cpu_id);
@@ -64,6 +65,7 @@ class Worker : public std::enable_shared_from_this<Worker>, private Noncopyable 
    * Pin a worker to a particular core.
    * This does not work on non-NUMA systems, and might be addressed in the future.
    */
+std::atomic<int64_t> _cumulative_task_cpu_ns{0};
   void _set_affinity();
 
   std::shared_ptr<AbstractTask> _next_task;

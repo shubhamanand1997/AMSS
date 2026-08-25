@@ -1,4 +1,5 @@
 #include "benchmark_runner.hpp"
+#include "storage/chunk_sealing/amss2_background_scheduler.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -31,6 +32,7 @@
 #include "magic_enum/magic_enum.hpp"
 #include "nlohmann/json.hpp"
 
+#include <typeinfo>
 #include "abstract_benchmark_item_runner.hpp"
 #include "abstract_table_generator.hpp"
 #include "benchmark_config.hpp"
@@ -91,7 +93,11 @@ BenchmarkRunner::BenchmarkRunner(const BenchmarkConfig& config,
 
     const auto scheduler = std::make_shared<NodeQueueScheduler>();
     Hyrise::get().set_scheduler(scheduler);
-  }
+std::cout << "[DEBUG] installed scheduler, typeid="
+          << typeid(*Hyrise::get().scheduler()).name()
+          << "\n";  
+
+}
 
   _table_generator->generate_and_store();
 
@@ -277,6 +283,24 @@ if (_config.benchmark_mode == BenchmarkMode::Shuffled && !_config.verify && !_co
     Assert(!any_verification_failed, "Verification failed.");
   }
 
+if (const auto* node_queue_scheduler = dynamic_cast<const NodeQueueScheduler*>(Hyrise::get().scheduler().get())) {
+    amss2_stats::set_final_worker_pool_cpu_ns(node_queue_scheduler->get_total_worker_cpu_ns());
+
+ std::cout << "[DEBUG] snapshot succeeded, value="
+            << node_queue_scheduler->get_total_worker_cpu_ns()
+            << "\n";
+}else {
+
+  std::cout << "[DEBUG] snapshot FAILED at benchmark_runner.cpp, scheduler typeid="
+            << typeid(*Hyrise::get().scheduler()).name()
+            << "\n";
+}
+if (Hyrise::get().scheduler()) {
+    Hyrise::get().scheduler()->finish();
+    Hyrise::get().set_scheduler(std::make_shared<ImmediateExecutionScheduler>());
+}
+
+
   if (Hyrise::get().scheduler()) {
     Hyrise::get().scheduler()->finish();
     Hyrise::get().set_scheduler(std::make_shared<ImmediateExecutionScheduler>());
@@ -421,8 +445,87 @@ void BenchmarkRunner::_schedule_item_run(const BenchmarkItemID item_id) {
         DebugAssert(_currently_running_clients.load() <= _config.clients, "More queries than clients running.");
 
         const auto run_start = std::chrono::steady_clock::now();
+        const auto compressing_at_start = AMSS2BackgroundScheduler::is_compression_in_progress();
         auto [success, metrics, any_run_verification_failed] = _benchmark_item_runner->execute_item(item_id);
         const auto run_end = std::chrono::steady_clock::now();
+        const auto compressing_at_end = AMSS2BackgroundScheduler::is_compression_in_progress();
+        // Tag this query's latency as "during compression" if compression was active at either the start or
+        // end of its execution — catches queries that overlap a compression window without requiring the
+        // flag to be true for the query's entire duration.
+        const auto query_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(run_end - run_start).count();
+        // item_id < 5 are TPC-C transactions (fast, ms-scale); item_id >= 5 are TPC-H analytical queries
+        // (slow, seconds-scale). Bucketing separately avoids conflating "which query type happened to run"
+        // with "was compression active" — the two are not independent samples otherwise.
+        const auto is_tpch = item_id >= BenchmarkItemID{5};
+        if (compressing_at_start || compressing_at_end) {
+          amss2_stats::sum_latency_during_compression_ns.fetch_add(query_ns);
+          amss2_stats::count_during_compression.fetch_add(1);
+          if (is_tpch) {
+            amss2_stats::sum_latency_during_compression_tpch_ns.fetch_add(query_ns);
+            amss2_stats::count_during_compression_tpch.fetch_add(1);
+          } else {
+            amss2_stats::sum_latency_during_compression_tpcc_ns.fetch_add(query_ns);
+            amss2_stats::count_during_compression_tpcc.fetch_add(1);
+            switch (item_id) {
+              case 0:
+                amss2_stats::sum_latency_during_compression_delivery_ns.fetch_add(query_ns);
+                amss2_stats::count_during_compression_delivery.fetch_add(1);
+                break;
+              case 1:
+                amss2_stats::sum_latency_during_compression_neworder_ns.fetch_add(query_ns);
+                amss2_stats::count_during_compression_neworder.fetch_add(1);
+                break;
+              case 2:
+                amss2_stats::sum_latency_during_compression_orderstatus_ns.fetch_add(query_ns);
+                amss2_stats::count_during_compression_orderstatus.fetch_add(1);
+                break;
+              case 3:
+                amss2_stats::sum_latency_during_compression_payment_ns.fetch_add(query_ns);
+                amss2_stats::count_during_compression_payment.fetch_add(1);
+                break;
+              case 4:
+                amss2_stats::sum_latency_during_compression_stocklevel_ns.fetch_add(query_ns);
+                amss2_stats::count_during_compression_stocklevel.fetch_add(1);
+                break;
+              default:
+                break;
+            }
+          }
+        } else {
+          amss2_stats::sum_latency_idle_ns.fetch_add(query_ns);
+          amss2_stats::count_idle.fetch_add(1);
+          if (is_tpch) {
+            amss2_stats::sum_latency_idle_tpch_ns.fetch_add(query_ns);
+            amss2_stats::count_idle_tpch.fetch_add(1);
+          } else {
+            amss2_stats::sum_latency_idle_tpcc_ns.fetch_add(query_ns);
+            amss2_stats::count_idle_tpcc.fetch_add(1);
+            switch (item_id) {
+              case 0:
+                amss2_stats::sum_latency_idle_delivery_ns.fetch_add(query_ns);
+                amss2_stats::count_idle_delivery.fetch_add(1);
+                break;
+              case 1:
+                amss2_stats::sum_latency_idle_neworder_ns.fetch_add(query_ns);
+                amss2_stats::count_idle_neworder.fetch_add(1);
+                break;
+              case 2:
+                amss2_stats::sum_latency_idle_orderstatus_ns.fetch_add(query_ns);
+                amss2_stats::count_idle_orderstatus.fetch_add(1);
+                break;
+              case 3:
+                amss2_stats::sum_latency_idle_payment_ns.fetch_add(query_ns);
+                amss2_stats::count_idle_payment.fetch_add(1);
+                break;
+              case 4:
+                amss2_stats::sum_latency_idle_stocklevel_ns.fetch_add(query_ns);
+                amss2_stats::count_idle_stocklevel.fetch_add(1);
+                break;
+              default:
+                break;
+            }
+          }
+        }
 
         --_currently_running_clients;
         _running_clients_semaphore.signal();
@@ -669,7 +772,9 @@ nlohmann::json BenchmarkRunner::create_context(const BenchmarkConfig& config) {
 
 nlohmann::json BenchmarkRunner::_sql_to_json(const std::string& sql) {
   auto pipeline = SQLPipelineBuilder{sql}.create_pipeline();
-  const auto& [pipeline_status, table] = pipeline.get_result_table();
+  const auto& pipeline_result = pipeline.get_result_table();
+  const auto& pipeline_status = pipeline_result.first;
+  const auto& table = pipeline_result.second;
   Assert(pipeline_status == SQLPipelineStatus::Success, "_sql_to_json failed.");
 
   auto output = nlohmann::json::array();

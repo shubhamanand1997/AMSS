@@ -13,6 +13,8 @@
 
 #include "nlohmann/json.hpp"
 
+#include "storage/chunk_sealing/amss2_debug.hpp"
+#include "storage/chunk_sealing/amss2_background_scheduler.hpp"
 #include "benchmark_config.hpp"
 #include "benchmark_table_encoder.hpp"
 #include "hyrise.hpp"
@@ -382,9 +384,14 @@ if (_benchmark_config->encode_tables) {
   }
 
   // Set scheduler back to previously used scheduler.
+if (g_scheduler_mode != SchedulerMode::NoMerge) {
+    AMSS2BackgroundScheduler::instance().start();
+  }
+  // Set scheduler back to previously used scheduler.
   Hyrise::get().topology.use_default_topology(_benchmark_config->cores);
   Hyrise::get().set_scheduler(initial_scheduler);
 }
+
 
 void AbstractTableGenerator::_create_chunk_indexes(
     std::unordered_map<std::string, BenchmarkTableInfo>& table_info_by_name) {

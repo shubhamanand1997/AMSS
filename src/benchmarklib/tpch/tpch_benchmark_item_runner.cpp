@@ -481,10 +481,11 @@ std::string TPCHBenchmarkItemRunner::_build_deterministic_query(const BenchmarkI
     // Generating TPC-H Query 15 by hand
     auto query_15 = std::string{tpch_queries.find(15)->second};
 
-    // TPC-H query 15 uses "stream ids" to name the views. While not supported right now, we might want to execute
-    // multiple instances of Q15 simultaneously and will need unique view names for that.
-    static auto view_id = 0;
-    boost::replace_all(query_15, std::string("revenueview"), std::format("revenue{}", view_id++));
+    // TPC-H query 15 uses "stream ids" to name the views. Multiple instances of Q15 can execute simultaneously
+    // under concurrent client threads, so we need unique, race-free view names. Reuses the same atomic counter
+    // as the randomized-query path to guarantee both paths never collide either.
+    const auto view_id = std::atomic_fetch_add(&_q15_view_id, size_t{1});
+    boost::replace_all(query_15, std::string("revenue_view"), std::format("revenue{}", view_id));
     return query_15;
   }
 

@@ -24,8 +24,7 @@ double percentile(
 
     const auto index =
         static_cast<size_t>(
-            p * (values.size() - 1));
-
+            p * static_cast<double>(values.size() - 1));
     return values[index];
 }
 

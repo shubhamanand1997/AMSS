@@ -6,7 +6,7 @@
 
 #include "benchmarklib/benchmark_runner.hpp"
 #include "benchmark_config.hpp"
-
+#include "storage/chunk_sealing/amss2_background_scheduler.hpp"
 #include "storage/chunk_sealing/scheduler_mode.hpp"
 #include "storage/chunk_sealing/amss2_debug.hpp"
 #include "storage/chunk_sealing/amss2_parameters.hpp"
@@ -165,6 +165,9 @@ config->clients = args.count("clients")
     ? args["clients"].as<uint32_t>()
     : 8;
 
+config->enable_scheduler = args["scheduler"].as<bool>();
+config->cores = args.count("cores") ? args["cores"].as<uint32_t>() : 0;
+
     const auto warehouses =
         args["warehouses"]
             .as<int>();
@@ -202,13 +205,20 @@ auto runner =
 
 
 
-    runner->run();
+ runner->run();
 
+      // Stop AMSS2 before benchmark shutdown/static destruction.
+      if (g_scheduler_mode != SchedulerMode::NoMerge) {
+        AMSS2BackgroundScheduler::instance().stop();  // stop() calls amss2_stats::print() internally
+      } else {
+        // No AMSS2 thread was started in no_merge mode, so there's nothing to stop — but we still need
+        // the metrics dump (all-zero compression stats + real worker_pool_cpu_ns) for no_merge-vs-amss2
+        // comparison in synthetic validation.
+        amss2_stats::print();
+      }
 
-
-    std::cout
-        << "[CH] Finished\n";
-
+      std::cout
+          << "[CH] Finished";
 
   }
 

@@ -259,10 +259,6 @@ std::unordered_map<std::string, BenchmarkTableInfo> CHTableGenerator::generate()
   // CH-extended one, and vice versa.
 
 const auto cache_directory = std::string{"ch_cached_tables/sf-"} + std::to_string(num_warehouses);
-if (_benchmark_config->cache_binary_tables && std::filesystem::is_directory(cache_directory)) {
-    return _load_binary_tables_from_path(cache_directory);
-}
-
 
 // Cache loading disabled: always generate fresh CH tables.
   const auto item_table = generate_item_table();

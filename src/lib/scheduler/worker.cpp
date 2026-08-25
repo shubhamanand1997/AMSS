@@ -12,6 +12,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include <ctime>
 
 #include "abstract_scheduler.hpp"
 #include "abstract_task.hpp"
@@ -114,24 +115,28 @@ void Worker::_work(const AllowSleep allow_sleep) {
     return;
   }
 
-  const auto successfully_assigned = task->try_mark_as_assigned_to_worker();
-  if (!successfully_assigned) {
-    // Some other worker has already started to work on this task - pick a different one.
-    return;
-  }
-
-  task->execute();
-
-  // In case the processed task is a ShutdownTask, we shut down the worker (see `operator()` loop).
-  if (dynamic_cast<ShutdownTask*>(&*task)) {
-    _active = false;
-  }
-
-  // This is part of the Scheduler shutdown system. Count the number of tasks a worker executed to allow the
-  // Scheduler to determine whether all tasks finished.
-  ++_num_finished_tasks;
+const auto successfully_assigned = task->try_mark_as_assigned_to_worker();
+if (!successfully_assigned) {
+  return;
 }
 
+struct timespec cpu_ts_before{};
+clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_ts_before);
+
+task->execute();
+
+struct timespec cpu_ts_after{};
+clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_ts_after);
+const auto task_cpu_ns =
+    (static_cast<int64_t>(cpu_ts_after.tv_sec) - cpu_ts_before.tv_sec) * 1'000'000'000LL +
+    (cpu_ts_after.tv_nsec - cpu_ts_before.tv_nsec);
+_cumulative_task_cpu_ns.fetch_add(task_cpu_ns, std::memory_order_relaxed);
+
+if (dynamic_cast<ShutdownTask*>(&*task)) {
+  _active = false;
+}
+++_num_finished_tasks;
+}
 void Worker::execute_next(const std::shared_ptr<AbstractTask>& task) {
   DebugAssert(get_this_thread_worker() && &*get_this_thread_worker() == this,
               "execute_next must be called from the same thread that the worker works in.");

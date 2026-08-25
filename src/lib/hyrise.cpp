@@ -31,11 +31,9 @@ Hyrise::Hyrise() {
   topology = Topology{};
   _scheduler = std::make_shared<ImmediateExecutionScheduler>();
 
-if (g_scheduler_mode != SchedulerMode::NoMerge) {
-    AMSS2BackgroundScheduler::instance().start();
 }
 
-}
+
 
 Hyrise& Hyrise::operator=(Hyrise&& other) noexcept {
   if (this == &other) {

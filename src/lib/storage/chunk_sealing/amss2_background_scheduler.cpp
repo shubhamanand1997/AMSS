@@ -31,7 +31,8 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-
+#include <ctime>
+#include "scheduler/node_queue_scheduler.hpp"
 #include "storage/chunk_sealing/amss2_olap_tracker.hpp"
 #include "storage/segment_encoding_utils.hpp"
 #include "hyrise.hpp"
@@ -70,28 +71,61 @@ constexpr int64_t COOLDOWN_MS = 5000;
 
 namespace amss2_stats {
 
-
-std::atomic<uint64_t> total_checks{0};
-std::atomic<uint64_t> total_decisions{0};
-std::atomic<uint64_t> compression_events{0};
-std::atomic<uint64_t> skip_cooldown{0};
-std::atomic<uint64_t> skip_no_chunks{0};
-std::atomic<uint64_t> skip_already_encoded{0};
-std::atomic<uint64_t> chunks_encoded{0};
-std::atomic<uint64_t> segments_encoded{0};
-std::atomic<uint64_t> total_compress_ms{0};
-std::atomic<uint64_t> total_decision_us{0};
-std::atomic<uint64_t> skip_all_encoded_in_batch{0};
-
-std::atomic<uint64_t> proceed_decisions{0};
-std::atomic<uint64_t> no_runtime_fallback{0};
-std::atomic<uint64_t> gate_jitter_blocks{0};
-std::atomic<uint64_t> gate_olap_active_blocks{0};
-std::atomic<uint64_t> gate_settled_skip_blocks{0};
-std::atomic<uint64_t> not_triggered_sealed_table{0};
-std::atomic<uint64_t> not_triggered_normal_path{0};
-std::atomic<uint64_t> generic_checks{0};
-std::atomic<uint64_t> generic_proceed{0};
+static std::atomic<uint64_t> total_checks{0};
+static std::atomic<uint64_t> total_decisions{0};
+static std::atomic<uint64_t> compression_events{0};
+static std::atomic<uint64_t> skip_cooldown{0};
+static std::atomic<uint64_t> skip_no_chunks{0};
+static std::atomic<uint64_t> skip_already_encoded{0};
+static std::atomic<uint64_t> chunks_encoded{0};
+static std::atomic<uint64_t> segments_encoded{0};
+static std::atomic<uint64_t> total_compress_ms{0};
+static std::atomic<uint64_t> total_decision_us{0};
+static std::atomic<uint64_t> skip_all_encoded_in_batch{0};
+static std::atomic<uint64_t> proceed_decisions{0};
+static std::atomic<uint64_t> no_runtime_fallback{0};
+static std::atomic<uint64_t> gate_jitter_blocks{0};
+static std::atomic<uint64_t> gate_olap_active_blocks{0};
+static std::atomic<uint64_t> gate_settled_skip_blocks{0};
+static std::atomic<uint64_t> not_triggered_sealed_table{0};
+static std::atomic<uint64_t> not_triggered_normal_path{0};
+static std::atomic<uint64_t> generic_checks{0};
+static std::atomic<uint64_t> generic_proceed{0};
+static std::atomic<int64_t> cumulative_compress_cpu_ns{0};
+static std::atomic<bool> compression_in_progress{false};  // true while _compress_table() is actively encoding chunks
+std::atomic<int64_t> sum_latency_during_compression_ns{0};
+std::atomic<int64_t> count_during_compression{0};
+std::atomic<int64_t> sum_latency_idle_ns{0};
+std::atomic<int64_t> count_idle{0};
+std::atomic<int64_t> sum_latency_during_compression_tpch_ns{0};
+std::atomic<int64_t> count_during_compression_tpch{0};
+std::atomic<int64_t> sum_latency_during_compression_tpcc_ns{0};
+std::atomic<int64_t> count_during_compression_tpcc{0};
+std::atomic<int64_t> sum_latency_idle_tpch_ns{0};
+std::atomic<int64_t> count_idle_tpch{0};
+std::atomic<int64_t> sum_latency_idle_tpcc_ns{0};
+std::atomic<int64_t> count_idle_tpcc{0};
+std::atomic<int64_t> sum_latency_during_compression_delivery_ns{0};
+std::atomic<int64_t> count_during_compression_delivery{0};
+std::atomic<int64_t> sum_latency_idle_delivery_ns{0};
+std::atomic<int64_t> count_idle_delivery{0};
+std::atomic<int64_t> sum_latency_during_compression_neworder_ns{0};
+std::atomic<int64_t> count_during_compression_neworder{0};
+std::atomic<int64_t> sum_latency_idle_neworder_ns{0};
+std::atomic<int64_t> count_idle_neworder{0};
+std::atomic<int64_t> sum_latency_during_compression_orderstatus_ns{0};
+std::atomic<int64_t> count_during_compression_orderstatus{0};
+std::atomic<int64_t> sum_latency_idle_orderstatus_ns{0};
+std::atomic<int64_t> count_idle_orderstatus{0};
+std::atomic<int64_t> sum_latency_during_compression_payment_ns{0};
+std::atomic<int64_t> count_during_compression_payment{0};
+std::atomic<int64_t> sum_latency_idle_payment_ns{0};
+std::atomic<int64_t> count_idle_payment{0};
+std::atomic<int64_t> sum_latency_during_compression_stocklevel_ns{0};
+std::atomic<int64_t> count_during_compression_stocklevel{0};
+std::atomic<int64_t> sum_latency_idle_stocklevel_ns{0};
+std::atomic<int64_t> count_idle_stocklevel{0};
+static std::atomic<int64_t> final_worker_pool_cpu_ns{-1}; 
 
 inline std::atomic<double> generic_staleness_min{1e9};
 inline std::atomic<double> generic_staleness_max{-1e9};
@@ -107,7 +141,6 @@ inline std::atomic<double> generic_jitter_last{0.0};
 inline std::atomic<double> generic_fillpct_min{1e9};   // row_count/target_chunk_size
 inline std::atomic<double> generic_fillpct_max{-1e9};
 inline std::atomic<double> generic_fillpct_last{0.0};
-
 void reset() {
 
     total_checks = 0;
@@ -130,9 +163,44 @@ void reset() {
     not_triggered_normal_path = 0;
     generic_checks = 0;
     generic_proceed = 0;
+    sum_latency_during_compression_ns = 0;
+    count_during_compression = 0;
+    sum_latency_idle_ns = 0;
+    count_idle = 0;
+    sum_latency_during_compression_tpch_ns = 0;
+    count_during_compression_tpch = 0;
+    sum_latency_during_compression_tpcc_ns = 0;
+    count_during_compression_tpcc = 0;
+    sum_latency_idle_tpch_ns = 0;
+    count_idle_tpch = 0;
+    sum_latency_idle_tpcc_ns = 0;
+    count_idle_tpcc = 0;
+    sum_latency_during_compression_delivery_ns = 0;
+    count_during_compression_delivery = 0;
+    sum_latency_idle_delivery_ns = 0;
+    count_idle_delivery = 0;
+    sum_latency_during_compression_neworder_ns = 0;
+    count_during_compression_neworder = 0;
+    sum_latency_idle_neworder_ns = 0;
+    count_idle_neworder = 0;
+    sum_latency_during_compression_orderstatus_ns = 0;
+    count_during_compression_orderstatus = 0;
+    sum_latency_idle_orderstatus_ns = 0;
+    count_idle_orderstatus = 0;
+    sum_latency_during_compression_payment_ns = 0;
+    count_during_compression_payment = 0;
+    sum_latency_idle_payment_ns = 0;
+    count_idle_payment = 0;
+    sum_latency_during_compression_stocklevel_ns = 0;
+    count_during_compression_stocklevel = 0;
+    sum_latency_idle_stocklevel_ns = 0;
+    count_idle_stocklevel = 0;
 
 }
 
+void set_final_worker_pool_cpu_ns(int64_t value) {
+    final_worker_pool_cpu_ns.store(value);
+}
 
 void print() {
 
@@ -197,6 +265,197 @@ std::cout << "generic_staleness_min=" << amss2_stats::generic_staleness_min.load
               << total_compress_ms.load()
               << "\n";
 
+    std::cout << "cumulative_compress_cpu_ns="
+              << cumulative_compress_cpu_ns.load()
+              << "\n";
+
+    // ── Worker-pool CPU time (ground-truth contention comparison) ──
+
+std::cout << "worker_pool_cpu_ns=";
+
+if (const auto captured = final_worker_pool_cpu_ns.load(); captured >= 0) {
+  std::cout << captured;
+} else if (const auto* node_scheduler =
+               dynamic_cast<const NodeQueueScheduler*>(
+                   Hyrise::get().scheduler().get())) {
+  std::cout << node_scheduler->get_total_worker_cpu_ns();
+} else {
+  std::cout << "unavailable(non_node_queue_scheduler)";
+}
+
+std::cout << "\n";
+// ── Query-latency inflation signal (Signal B): avg latency during active compression vs idle ──
+{
+  const auto during_sum = sum_latency_during_compression_ns.load();
+  const auto during_count = count_during_compression.load();
+  const auto idle_sum = sum_latency_idle_ns.load();
+  const auto idle_count = count_idle.load();
+  std::cout << "count_queries_during_compression=" << during_count << "\n";
+  std::cout << "count_queries_idle=" << idle_count << "\n";
+  std::cout << "avg_latency_during_compression_ns=";
+  if (during_count > 0) {
+    std::cout << (during_sum / during_count);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "avg_latency_idle_ns=";
+  if (idle_count > 0) {
+    std::cout << (idle_sum / idle_count);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+
+  // ── Signal B, split by item type (TPC-H analytical vs TPC-C transactional) ──
+  const auto during_sum_tpch = sum_latency_during_compression_tpch_ns.load();
+  const auto during_count_tpch = count_during_compression_tpch.load();
+  const auto during_sum_tpcc = sum_latency_during_compression_tpcc_ns.load();
+  const auto during_count_tpcc = count_during_compression_tpcc.load();
+  const auto idle_sum_tpch = sum_latency_idle_tpch_ns.load();
+  const auto idle_count_tpch = count_idle_tpch.load();
+  const auto idle_sum_tpcc = sum_latency_idle_tpcc_ns.load();
+  const auto idle_count_tpcc = count_idle_tpcc.load();
+
+  std::cout << "count_queries_during_compression_tpch=" << during_count_tpch << "\n";
+  std::cout << "count_queries_during_compression_tpcc=" << during_count_tpcc << "\n";
+  std::cout << "count_queries_idle_tpch=" << idle_count_tpch << "\n";
+  std::cout << "count_queries_idle_tpcc=" << idle_count_tpcc << "\n";
+
+  std::cout << "avg_latency_during_compression_tpch_ns=";
+  if (during_count_tpch > 0) {
+    std::cout << (during_sum_tpch / during_count_tpch);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+
+  std::cout << "avg_latency_during_compression_tpcc_ns=";
+  if (during_count_tpcc > 0) {
+    std::cout << (during_sum_tpcc / during_count_tpcc);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+
+  std::cout << "avg_latency_idle_tpch_ns=";
+  if (idle_count_tpch > 0) {
+    std::cout << (idle_sum_tpch / idle_count_tpch);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+
+  std::cout << "avg_latency_idle_tpcc_ns=";
+  if (idle_count_tpcc > 0) {
+    std::cout << (idle_sum_tpcc / idle_count_tpcc);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+
+  // ── TPC-C split further by transaction type (diagnostic for the tpcc reversal) ──
+  const auto during_sum_delivery = sum_latency_during_compression_delivery_ns.load();
+  const auto during_count_delivery = count_during_compression_delivery.load();
+  const auto idle_sum_delivery = sum_latency_idle_delivery_ns.load();
+  const auto idle_count_delivery = count_idle_delivery.load();
+  const auto during_sum_neworder = sum_latency_during_compression_neworder_ns.load();
+  const auto during_count_neworder = count_during_compression_neworder.load();
+  const auto idle_sum_neworder = sum_latency_idle_neworder_ns.load();
+  const auto idle_count_neworder = count_idle_neworder.load();
+  const auto during_sum_orderstatus = sum_latency_during_compression_orderstatus_ns.load();
+  const auto during_count_orderstatus = count_during_compression_orderstatus.load();
+  const auto idle_sum_orderstatus = sum_latency_idle_orderstatus_ns.load();
+  const auto idle_count_orderstatus = count_idle_orderstatus.load();
+  const auto during_sum_payment = sum_latency_during_compression_payment_ns.load();
+  const auto during_count_payment = count_during_compression_payment.load();
+  const auto idle_sum_payment = sum_latency_idle_payment_ns.load();
+  const auto idle_count_payment = count_idle_payment.load();
+  const auto during_sum_stocklevel = sum_latency_during_compression_stocklevel_ns.load();
+  const auto during_count_stocklevel = count_during_compression_stocklevel.load();
+  const auto idle_sum_stocklevel = sum_latency_idle_stocklevel_ns.load();
+  const auto idle_count_stocklevel = count_idle_stocklevel.load();
+  std::cout << "count_queries_during_compression_delivery=" << during_count_delivery << "\n";
+  std::cout << "count_queries_idle_delivery=" << idle_count_delivery << "\n";
+  std::cout << "avg_latency_during_compression_delivery_ns=";
+  if (during_count_delivery > 0) {
+    std::cout << (during_sum_delivery / during_count_delivery);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "avg_latency_idle_delivery_ns=";
+  if (idle_count_delivery > 0) {
+    std::cout << (idle_sum_delivery / idle_count_delivery);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "count_queries_during_compression_neworder=" << during_count_neworder << "\n";
+  std::cout << "count_queries_idle_neworder=" << idle_count_neworder << "\n";
+  std::cout << "avg_latency_during_compression_neworder_ns=";
+  if (during_count_neworder > 0) {
+    std::cout << (during_sum_neworder / during_count_neworder);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "avg_latency_idle_neworder_ns=";
+  if (idle_count_neworder > 0) {
+    std::cout << (idle_sum_neworder / idle_count_neworder);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "count_queries_during_compression_orderstatus=" << during_count_orderstatus << "\n";
+  std::cout << "count_queries_idle_orderstatus=" << idle_count_orderstatus << "\n";
+  std::cout << "avg_latency_during_compression_orderstatus_ns=";
+  if (during_count_orderstatus > 0) {
+    std::cout << (during_sum_orderstatus / during_count_orderstatus);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "avg_latency_idle_orderstatus_ns=";
+  if (idle_count_orderstatus > 0) {
+    std::cout << (idle_sum_orderstatus / idle_count_orderstatus);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "count_queries_during_compression_payment=" << during_count_payment << "\n";
+  std::cout << "count_queries_idle_payment=" << idle_count_payment << "\n";
+  std::cout << "avg_latency_during_compression_payment_ns=";
+  if (during_count_payment > 0) {
+    std::cout << (during_sum_payment / during_count_payment);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "avg_latency_idle_payment_ns=";
+  if (idle_count_payment > 0) {
+    std::cout << (idle_sum_payment / idle_count_payment);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "count_queries_during_compression_stocklevel=" << during_count_stocklevel << "\n";
+  std::cout << "count_queries_idle_stocklevel=" << idle_count_stocklevel << "\n";
+  std::cout << "avg_latency_during_compression_stocklevel_ns=";
+  if (during_count_stocklevel > 0) {
+    std::cout << (during_sum_stocklevel / during_count_stocklevel);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+  std::cout << "avg_latency_idle_stocklevel_ns=";
+  if (idle_count_stocklevel > 0) {
+    std::cout << (idle_sum_stocklevel / idle_count_stocklevel);
+  } else {
+    std::cout << "n/a";
+  }
+  std::cout << "\n";
+}
 
     const uint64_t dec =
         total_decisions.load();
@@ -276,6 +535,7 @@ void AMSS2BackgroundScheduler::start() {
     amss2_stats::reset();
     _last_interval_us.store(MONITOR_INTERVAL_MS * 1000);
 
+     amss2_stats::final_worker_pool_cpu_ns.store(-1);
     _thread = std::thread(
         &AMSS2BackgroundScheduler::_run, this);
 
@@ -737,6 +997,9 @@ if (chunks_to_encode.empty()) {
 // ── Measure compression time ──
     const auto compress_start =
         std::chrono::steady_clock::now();
+    struct timespec cpu_start{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_start);
+    amss2_stats::compression_in_progress.store(true);
 try {
     auto& runtime =
         TableRuntimeRegistry::instance()
@@ -759,6 +1022,13 @@ try {
         runtime.amss2_encoded_chunks.insert(chunk_id);
     }
 } catch (const std::exception& e) {
+    struct timespec cpu_end{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_end);
+    const auto cpu_ns =
+        (static_cast<int64_t>(cpu_end.tv_sec) - static_cast<int64_t>(cpu_start.tv_sec)) * 1000000000LL +
+        (static_cast<int64_t>(cpu_end.tv_nsec) - static_cast<int64_t>(cpu_start.tv_nsec));
+    amss2_stats::cumulative_compress_cpu_ns.fetch_add(cpu_ns);
+    amss2_stats::compression_in_progress.store(false);
     std::cerr
         << "[AMSS2 COMPRESS ERROR]"
         << " table=" << table_name
@@ -767,6 +1037,13 @@ try {
     return;
 }
 
+    struct timespec cpu_end2{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_end2);
+    const auto cpu_ns2 =
+        (static_cast<int64_t>(cpu_end2.tv_sec) - static_cast<int64_t>(cpu_start.tv_sec)) * 1000000000LL +
+        (static_cast<int64_t>(cpu_end2.tv_nsec) - static_cast<int64_t>(cpu_start.tv_nsec));
+    amss2_stats::cumulative_compress_cpu_ns.fetch_add(cpu_ns2);
+    amss2_stats::compression_in_progress.store(false);
     const auto compress_end =
         std::chrono::steady_clock::now();
 
@@ -812,9 +1089,6 @@ uint64_t AMSS2BackgroundScheduler::get_total_checks() {
     return amss2_stats::total_checks.load();
 }
 
-uint64_t AMSS2BackgroundScheduler::get_compression_events() {
-    return amss2_stats::compression_events.load();
-}
 
 uint64_t AMSS2BackgroundScheduler::get_chunks_encoded() {
     return amss2_stats::chunks_encoded.load();
@@ -823,7 +1097,15 @@ uint64_t AMSS2BackgroundScheduler::get_chunks_encoded() {
 uint64_t AMSS2BackgroundScheduler::get_total_compress_ms() {
     return amss2_stats::total_compress_ms.load();
 }
-
+uint64_t AMSS2BackgroundScheduler::get_compression_events() {
+    return amss2_stats::compression_events.load();
+}
+int64_t AMSS2BackgroundScheduler::get_cumulative_compress_cpu_ns() {
+    return amss2_stats::cumulative_compress_cpu_ns.load();
+}
+bool AMSS2BackgroundScheduler::is_compression_in_progress() {
+    return amss2_stats::compression_in_progress.load();
+}
 double AMSS2BackgroundScheduler::get_overhead_pct(
         double duration_sec) {
     if (duration_sec <= 0.0) return 0.0;

@@ -52,8 +52,7 @@ class TPCHBenchmarkItemRunner : public AbstractBenchmarkItemRunner {
   const ClusteringConfiguration _clustering_configuration;
 
   // Used for naming the views generated in query 15
-  std::atomic_size_t _q15_view_id = 0;
-
+static inline std::atomic_size_t _q15_view_id = 0;  // Shared across all instances (including short-lived ones created per-call by CHBenchmarkItemRunner) so concurrent Q15 executions never collide on view names.
   // We want deterministic seeds, but since the engine is thread-local, we need to make sure that each thread has its
   // own seed.
   std::atomic_uint32_t _random_seed{0};
